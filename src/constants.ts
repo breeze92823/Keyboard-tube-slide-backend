@@ -19,6 +19,10 @@ export const POSE_MODES = 3;
 // reached in each (client state.js worldsUnlocked / worldBest / reached).
 export const WORLDS_MAX = 8;
 export const SECTIONS_MAX = 64;
+// Offline rewards (offline.ts; client config.js OFFLINE): a gap shorter than this earns nothing,
+// and no more than this is ever owed (s).
+export const OFFLINE_MIN_S = 300;
+export const OFFLINE_MAX_S = 8 * 3600;
 
 // Colyseus drops the whole connection for a WebSocket message above this (default 4 KB).
 export const MAX_PAYLOAD_BYTES = 128 * 1024;
