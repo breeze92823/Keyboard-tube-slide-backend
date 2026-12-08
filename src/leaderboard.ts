@@ -4,8 +4,8 @@ import { getPlayers } from "./db.js";
 // The hub's four leaderboard boards: the top LEADERBOARD_SIZE saved players by
 // Slide, Wins earned (totalWins), rebirths and playtime (client hub.js), read from every saved doc. The top lists
 // are one shared cache per process (every room reads it), refreshed at most every
-// LEADERBOARD_EVERY_MS; each player's own rank is counted per refresh. Guests are never saved, so
-// they never appear (their rank is null).
+// LEADERBOARD_EVERY_MS; each player's own rank is counted per refresh. Guest saves are left out
+// (their rank is null).
 
 export interface LeaderRow {
   name: string;
@@ -42,7 +42,7 @@ async function readBoards(): Promise<Boards> {
   await Promise.all(
     LEADERBOARD_STATS.map(async (stat) => {
       const docs = await players
-        .find({ [stat]: { $gt: 0 } }, { projection: { username: 1, [stat]: 1 } })
+        .find({ [stat]: { $gt: 0 }, guest: { $ne: true } }, { projection: { username: 1, [stat]: 1 } })
         .sort({ [stat]: -1 })
         .limit(LEADERBOARD_SIZE)
         .toArray();
@@ -64,7 +64,7 @@ export async function ranksOf(userId: string): Promise<Ranks> {
       LEADERBOARD_STATS.map(async (stat) => {
         const v = Number(doc[stat]);
         if (!(v > 0)) return;
-        ranks[stat] = (await players.countDocuments({ [stat]: { $gt: v } })) + 1;
+        ranks[stat] = (await players.countDocuments({ [stat]: { $gt: v }, guest: { $ne: true } })) + 1;
       }),
     );
   } catch (err) {
