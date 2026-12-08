@@ -11,9 +11,6 @@ export function fakePlayers(seed: PlayerDoc[] = []) {
   const docs = new Map<string, PlayerDoc>(seed.map((d) => [d._id, d]));
   let release!: () => void;
   const gate = new Promise<void>((r) => (release = r));
-  // Every condition of a filter: { field: { $gt } | { $ne } }.
-  const matches = (d: any, filter: Record<string, { $gt?: number; $ne?: unknown }>) =>
-    Object.entries(filter).every(([f, c]) => ("$ne" in c ? d[f] !== c.$ne : d[f] > c.$gt!));
   const fake = {
     docs,
     gate,
@@ -22,8 +19,9 @@ export function fakePlayers(seed: PlayerDoc[] = []) {
       await gate;
       return docs.get(filter._id) ?? null;
     },
-    find(filter: Record<string, { $gt?: number; $ne?: unknown }>) {
-      let rows = [...docs.values()].filter((d) => matches(d, filter));
+    find(filter: Record<string, { $gt: number }>) {
+      const [field, { $gt }] = Object.entries(filter)[0];
+      let rows = [...docs.values()].filter((d: any) => d[field] > $gt);
       const cursor = {
         sort(by: Record<string, number>) {
           const [f, dir] = Object.entries(by)[0];
@@ -38,8 +36,9 @@ export function fakePlayers(seed: PlayerDoc[] = []) {
       };
       return cursor;
     },
-    async countDocuments(filter: Record<string, { $gt?: number; $ne?: unknown }>) {
-      return [...docs.values()].filter((d) => matches(d, filter)).length;
+    async countDocuments(filter: Record<string, { $gt: number }>) {
+      const [field, { $gt }] = Object.entries(filter)[0];
+      return [...docs.values()].filter((d: any) => d[field] > $gt).length;
     },
     async updateOne(filter: { _id: string }, update: any, options: any) {
       const existing = docs.get(filter._id);
