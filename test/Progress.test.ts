@@ -37,7 +37,7 @@ describe("progress", () => {
     assert.ok(!("hack" in doc));
   });
 
-  it("creates a new account's save and never saves a guest without a key", async () => {
+  it("creates a new account's save and never saves a guest", async () => {
     const fake = fakePlayers();
     __setPlayersForTest(fake);
     const room = await colyseus.createRoom<WorldState>("world", {});
@@ -74,70 +74,6 @@ describe("progress", () => {
     await sleep(150);
     assert.strictEqual(got?.wins, 42);
     assert.strictEqual(room.state.players.get(c.sessionId)?.signedIn, true);
-  });
-
-  const key = "k".repeat(32);
-  const quiet = (c: any) => {
-    for (const type of ["daily", "leaderboard", "offline"]) c.onMessage(type, () => {});
-  };
-
-  // Reads answer a moment later, so a test's message handlers are registered first.
-  const slowPlayers = () => {
-    const fake = fakePlayers();
-    const read = fake.findOne.bind(fake) as any;
-    (fake as any).findOne = async (filter: any) => {
-      await sleep(40);
-      return read(filter);
-    };
-    fake.release();
-    return fake;
-  };
-
-  it("saves a guest under their key and loads it next visit", async () => {
-    const fake = slowPlayers();
-    __setPlayersForTest(fake);
-    const room = await colyseus.createRoom<WorldState>("world", {});
-    const first = await colyseus.connectTo(room, { userId: "guest-a", guestKey: key });
-    let none: any = null;
-    quiet(first);
-    first.onMessage("noProgress", (m: any) => (none = m));
-    await sleep(150);
-    assert.strictEqual(none?.persist, true);
-    first.send("saveProgress", { wins: 12, introSeen: true });
-    await sleep(150);
-    assert.strictEqual(room.state.players.get(first.sessionId)?.signedIn, false);
-    const [id] = [...fake.docs.keys()];
-    assert.ok(id.startsWith("guest:") && !id.includes(key), "the key itself is not stored");
-    assert.strictEqual(fake.docs.get(id)?.guest, true);
-    await first.leave();
-
-    const next = await colyseus.createRoom<WorldState>("world", {}); // the empty one closed
-    const again = await colyseus.connectTo(next, { userId: "guest-b", guestKey: key });
-    let got: any = null;
-    quiet(again);
-    again.onMessage("progress", (m: any) => (got = m));
-    await sleep(150);
-    assert.strictEqual(got?.wins, 12);
-    assert.strictEqual(got?.introSeen, true);
-  });
-
-  it("hands a guest's save to their new account", async () => {
-    const fake = slowPlayers();
-    __setPlayersForTest(fake);
-    const room = await colyseus.createRoom<WorldState>("world", {});
-    const c = await colyseus.connectTo(room, { userId: "guest-a", guestKey: key });
-    let got: any = null;
-    quiet(c);
-    c.onMessage("noProgress", () => {});
-    c.onMessage("progress", (m: any) => (got = m));
-    await sleep(150);
-    c.send("saveProgress", { wins: 31 });
-    await sleep(150);
-    c.send("identify", { userId: "acct", guestKey: key });
-    await sleep(150);
-    assert.strictEqual(got?.wins, 31);
-    assert.strictEqual(fake.docs.get("acct")?.wins, 31);
-    assert.ok(!fake.docs.get("acct")?.guest, "the account is ranked");
   });
 
   it("keeps saving off when the save could not be read", async () => {

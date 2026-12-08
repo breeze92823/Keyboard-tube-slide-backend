@@ -64,7 +64,5 @@ export const LEADERBOARD_EVERY_MS = 60 * 1000;
 export const ID_PATTERN = /^[A-Za-z0-9_-]{1,32}$/;
 
 // The client's per-browser fallback id for players who are not signed in to Bloxity.
-// It is never an account: a guest's save is filed under their secret key instead (below).
+// Guests are never persisted.
 export const GUEST_ID_PREFIX = "guest-";
-export const GUEST_DOC_PREFIX = "guest:"; // the _id of a guest's save: this + sha256(key)
-export const GUEST_KEY_PATTERN = /^[A-Za-z0-9_-]{32,64}$/; // long enough that it can't be guessed
