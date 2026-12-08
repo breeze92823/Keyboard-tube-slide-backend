@@ -7,9 +7,10 @@ import { LEADERBOARD_STATS } from "./constants.js";
 // unreachable URI must degrade to "no persistence" rather than crash the room.
 
 // The persisted client state (what `saveProgress` carries, see sanitize.ts; client src/state.js
-// snapshot()). Signed-in players' progress lives only here.
+// snapshot()). Every player's progress lives only here.
 export interface PlayerDoc {
-  _id: string; // Bloxity user id -- see WorldRoom.ts (guests are never saved)
+  _id: string; // Bloxity user id, or `guest:<hash>` for a guest -- see WorldRoom.ts
+  guest?: boolean; // a guest's save: kept off the leaderboards and Boxity reports
   username?: string; // display name as of the last save
   wins?: number; // the shop currency (trophy counter)
   slide?: number; // the Slide stat (decides run distance)

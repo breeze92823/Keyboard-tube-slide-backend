@@ -1,6 +1,7 @@
+import { createHash } from "node:crypto";
 import { Room, Client, CloseCode } from "colyseus";
 import { WorldState, PlayerState } from "./schema/WorldState.js";
-import { GUEST_ID_PREFIX, LEADERBOARD_EVERY_MS, NAME_MAX, OFFLINE_MAX_S, OFFLINE_MIN_S, PFP_MAX_LEN, RECONNECT_SECONDS, ROOM_MAX_CLIENTS } from "../constants.js";
+import { GUEST_DOC_PREFIX, GUEST_ID_PREFIX, GUEST_KEY_PATTERN, LEADERBOARD_EVERY_MS, NAME_MAX, OFFLINE_MAX_S, OFFLINE_MIN_S, PFP_MAX_LEN, RECONNECT_SECONDS, ROOM_MAX_CLIENTS } from "../constants.js";
 import { getPlayers, type PlayerDoc } from "../db.js";
 import { sanitizeProgress } from "../sanitize.js";
 import { claimDaily, dailyFields, dailyView, readDaily, rollDaily, skipDaily, type DailyState } from "../daily.js";
@@ -11,11 +12,21 @@ import { flushReports, joinPlayer, leavePlayer, notePlayer } from "../reporting.
 import { liveKnobs } from "../events.js";
 import { ranksOf, topBoards } from "../leaderboard.js";
 
-type Identity = { userId?: string; username?: string; token?: string; pfp?: string };
+type Identity = { userId?: string; username?: string; token?: string; pfp?: string; guestKey?: string };
 
 function sanitizeName(raw: unknown): string {
   return typeof raw === "string" ? raw.slice(0, NAME_MAX) : "";
 }
+
+// A guest's save is filed under a hash of the secret key their browser keeps ("" = no usable key:
+// nothing is saved). The prefix keeps it apart from every account id.
+export const guestDocId = (key: unknown): string =>
+  typeof key === "string" && GUEST_KEY_PATTERN.test(key) ? GUEST_DOC_PREFIX + createHash("sha256").update(key).digest("hex") : "";
+const isGuestDoc = (id: string) => id.startsWith(GUEST_DOC_PREFIX);
+
+// Whether a stored doc holds saved progress. The Daily Reward and lastSeen writes can create a doc
+// before the first saveProgress; that one is still a new player.
+const hasSave = (doc: PlayerDoc | null) => Object.keys(sanitizeProgress(doc) ?? {}).some((k) => k !== "lastSeen");
 
 function sanitizePfp(raw: unknown): string {
   return typeof raw === "string" && raw.length <= PFP_MAX_LEN && /^https?:\/\//i.test(raw) ? raw : "";
@@ -23,8 +34,8 @@ function sanitizePfp(raw: unknown): string {
 
 /**
  * Room every client joins via `client.joinOrCreate("world", { userId, username })`. Loads and
- * saves each signed-in player's progress (MongoDB, see db.ts) -- the client keeps no save of its
- * own, so this is the only place progress lives. The game is client-authoritative: no gameplay
+ * saves every player's progress, guests included (MongoDB, see db.ts) -- the client keeps no save of
+ * its own, so this is the only place progress lives. The game is client-authoritative: no gameplay
  * rules live here, saves are only bounded (sanitize.ts). Full rooms spill into a fresh one
  * automatically (maxClients).
  */
@@ -32,8 +43,8 @@ export class WorldRoom extends Room<{ state: WorldState }> {
   state = new WorldState();
   maxClients = ROOM_MAX_CLIENTS;
 
-  // sessionId -> user id (Bloxity id). Deliberately NOT part of WorldState: it only gates this
-  // room's own Mongo reads/writes. Guests have no entry.
+  // sessionId -> the id of its save: the Bloxity id, or a guest's `guest:` doc id. Deliberately NOT
+  // part of WorldState: it only gates this room's own Mongo reads/writes.
   userIds = new Map<string, string>();
 
   // sessionIds that already got a progress/noProgress answer for their current identity.
@@ -41,14 +52,16 @@ export class WorldRoom extends Room<{ state: WorldState }> {
   // sessionIds whose current identity's save has been read: only these may write. A save sent
   // before the load answered would overwrite the stored progress with a fresh player's defaults.
   private loaded = new Set<string>();
-  // sessionId -> Daily Reward state (daily.ts), read with the save. Guests and serverless sessions
-  // keep theirs here only (like the rest of their progress, it lasts the session).
+  // sessionId -> Daily Reward state (daily.ts), read with the save. Without a database it lives here
+  // only (like the rest of the progress, it lasts the session).
   private dailies = new Map<string, DailyState>();
   // sessionId -> the token last checked and a counter, so a slow check never overrides a newer one.
   private tokens = new Map<string, string>();
   private checks = new Map<string, number>();
   // sessionId -> Boxity guest ids this browser played as before signing in (verified).
   private carried = new Map<string, string[]>();
+  // sessionId -> the guest save of this browser, which a new account takes over.
+  private guestDocs = new Map<string, string>();
   // sessionId -> offline seconds offered on join and not claimed yet (offline.ts).
   private offline = new Map<string, number>();
   private knobsSent = "";
@@ -63,7 +76,8 @@ export class WorldRoom extends Room<{ state: WorldState }> {
       const userId = this.userIds.get(client.sessionId);
       if (!userId) return;
       const players = getPlayers();
-      notePlayer(userId, { ...patch });
+      const guest = isGuestDoc(userId);
+      if (!guest) notePlayer(userId, { ...patch }); // Boxity only hears about accounts
       if (!players) return; // Mongo unset/unreachable -- degrade silently
       // The personal best and the worlds opened only ever go up ($max), so a stale or replayed
       // save can't lower them.
@@ -75,7 +89,7 @@ export class WorldRoom extends Room<{ state: WorldState }> {
           { _id: userId },
           {
             // Display name comes from this connection's own PlayerState, not `msg`.
-            $set: { ...rest, username: p.username || "Player", lastSeen: Date.now(), updatedAt: new Date() },
+            $set: { ...rest, ...(guest && { guest }), username: p.username || "Player", lastSeen: Date.now(), updatedAt: new Date() },
             ...(Object.keys(max).length > 0 && { $max: max }),
             $setOnInsert: { version: 1 },
           },
@@ -193,7 +207,8 @@ export class WorldRoom extends Room<{ state: WorldState }> {
 
   // `leaderboard` { boards: { slide|totalWins|rebirths|playtime: [{ name, value }] }, ranks: { stat: n | null } }.
   private async sendLeaderboard(client: Client) {
-    const userId = this.userIds.get(client.sessionId) ?? "";
+    const id = this.userIds.get(client.sessionId) ?? "";
+    const userId = isGuestDoc(id) ? "" : id; // guests are not ranked
     const [boards, ranks] = await Promise.all([topBoards(), ranksOf(userId)]);
     if (!this.state.players.has(client.sessionId)) return;
     try {
@@ -218,13 +233,14 @@ export class WorldRoom extends Room<{ state: WorldState }> {
   }
 
   // Who this is: only what Boxity says about their token. No token, or a refused one, is a guest
-  // (nothing is saved). If Boxity can't be asked, saving stays off. A client-sent userId counts only
+  // (saved under their browser's guest key). If Boxity can't be asked, saving stays off. A client-sent userId counts only
   // on a developer's machine (trustClientIds).
   private async identifyPlayer(client: Client, p: PlayerState, msg?: Identity) {
     const sessionId = client.sessionId;
     const token = typeof msg?.token === "string" && msg.token.length <= 4096 ? msg.token : "";
     const check = (this.checks.get(sessionId) ?? 0) + 1;
     this.checks.set(sessionId, check);
+    this.guestDocs.set(sessionId, guestDocId(msg?.guestKey));
 
     if (!token) {
       this.tokens.delete(sessionId);
@@ -253,14 +269,14 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     this.setUserId(client, p, user._id);
   }
 
-  // A new account takes over the progress its browser made as a Boxity guest, once.
+  // A new account takes over the progress its browser made as a guest, once.
   private async carryGuest(sessionId: string, userId: string): Promise<PlayerDoc | null> {
     const players = getPlayers();
     if (!players) return null;
-    for (const guestId of this.carried.get(sessionId) ?? []) {
+    for (const guestId of [...(this.carried.get(sessionId) ?? []), this.guestDocs.get(sessionId) ?? ""].filter(Boolean)) {
       const guest = await players.findOne({ _id: guestId });
       if (!guest || guest.carriedTo) continue;
-      const { _id, carriedTo, ...rest } = guest;
+      const { _id, carriedTo, guest: _isGuest, ...rest } = guest;
       await players.updateOne({ _id: guestId }, { $set: { carriedTo: userId } });
       const doc = { ...rest, _id: userId, updatedAt: new Date() };
       const { version, ...fields } = rest;
@@ -304,6 +320,7 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     this.tokens.delete(sessionId);
     this.checks.delete(sessionId);
     this.carried.delete(sessionId);
+    this.guestDocs.delete(sessionId);
     this.state.players.delete(sessionId);
     this.userIds.delete(sessionId);
     this.identified.delete(sessionId);
@@ -327,7 +344,7 @@ export class WorldRoom extends Room<{ state: WorldState }> {
   }
 
   // Stores a session's Daily Reward state. True when stored, or when there is nowhere to store it
-  // (guest / no database: it lives in `dailies` for the session).
+  // (no database, or no guest key: it lives in `dailies` for the session).
   private async saveDaily(sessionId: string, s: DailyState): Promise<boolean> {
     const userId = this.userIds.get(sessionId);
     const players = getPlayers();
@@ -335,7 +352,7 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     try {
       await players.updateOne(
         { _id: userId },
-        { $set: { ...dailyFields(s), updatedAt: new Date() }, $setOnInsert: { version: 1 } },
+        { $set: { ...dailyFields(s), ...(isGuestDoc(userId) && { guest: true }), updatedAt: new Date() }, $setOnInsert: { version: 1 } },
         { upsert: true },
       );
       return true;
@@ -345,18 +362,19 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     }
   }
 
-  // Switches a session to the account identifyPlayer settled on ("" = guest; the client's own
-  // `guest-` ids are never an account). Answers with progress / noProgress / serverError.
+  // Switches a session to the account identifyPlayer settled on ("" = guest, saved under the guest
+  // key; the client's own `guest-` ids are never an account). Answers with progress / noProgress / serverError.
   private setUserId(client: Client, p: PlayerState, raw: string) {
     let userId = raw.slice(0, 128);
-    // Guests (client-made `guest-...` ids) get no identity: nothing is loaded or saved for them.
-    if (userId.startsWith(GUEST_ID_PREFIX)) userId = "";
+    // A client-made `guest-...` id (or a forged guest doc id) is not an account.
+    if (userId.startsWith(GUEST_ID_PREFIX) || isGuestDoc(userId)) userId = "";
+    userId ||= this.guestDocs.get(client.sessionId) ?? "";
     const prev = this.userIds.get(client.sessionId) || "";
     // No change (e.g. a username-only identify) -- but the very first call must still answer.
     if (userId === prev && this.identified.has(client.sessionId)) return;
     this.identified.add(client.sessionId);
     this.loaded.delete(client.sessionId); // no writes until the new identity's save is read
-    p.signedIn = !!userId;
+    p.signedIn = !!userId && !isGuestDoc(userId);
 
     if (userId) {
       // Evict any OTHER live session already claiming this account, so one account never has
@@ -385,14 +403,15 @@ export class WorldRoom extends Room<{ state: WorldState }> {
   }
 
   // Sends the saved doc to just this client so it can hydrate its state ("progress"), or
-  // "noProgress" when there is nothing to load (new account, guest, or Mongo unset). A failed read
+  // "noProgress" when there is nothing to load (new player or Mongo unset). A failed read
   // sends "serverError" and keeps saving off, so a save that could not be read is never overwritten.
   private async loadProgress(client: Client, userId: string, p: PlayerState) {
     const players = getPlayers();
     let doc: PlayerDoc | null = null;
     if (userId && players) {
       try {
-        doc = (await players.findOne({ _id: userId })) ?? (await this.carryGuest(client.sessionId, userId));
+        doc = await players.findOne({ _id: userId });
+        if (!hasSave(doc) && !isGuestDoc(userId)) doc = (await this.carryGuest(client.sessionId, userId)) ?? doc;
       } catch (err) {
         console.warn("[WorldRoom] loadProgress failed", err);
         client.send("serverError", {});
@@ -404,11 +423,10 @@ export class WorldRoom extends Room<{ state: WorldState }> {
 
     this.loaded.add(client.sessionId);
     const now = Date.now();
-    // `persist`: whether this session's saves are stored (a signed-in player and a database). When
-    // false the client keeps its own browser save instead.
-    if (!doc) client.send("noProgress", { serverTime: now, persist: !!(userId && players) });
+    // `persist`: whether this session's saves are stored (a database, and an account or guest key).
+    if (!hasSave(doc)) client.send("noProgress", { serverTime: now, persist: !!(userId && players) });
     else client.send("progress", { ...(sanitizeProgress(doc) ?? {}), serverTime: now });
-    if (userId) void joinPlayer(userId, sanitizeProgress(doc ?? {}) ?? {});
+    if (userId && !isGuestDoc(userId)) void joinPlayer(userId, sanitizeProgress(doc ?? {}) ?? {});
 
     // Daily Reward: today's day unlocks on join (server clock), then the client gets the calendar.
     const daily = readDaily(doc);
