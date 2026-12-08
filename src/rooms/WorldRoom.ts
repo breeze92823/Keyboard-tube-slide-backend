@@ -1,9 +1,10 @@
 import { Room, Client, CloseCode } from "colyseus";
 import { WorldState, PlayerState } from "./schema/WorldState.js";
-import { GUEST_ID_PREFIX, LEADERBOARD_EVERY_MS, NAME_MAX, PFP_MAX_LEN, RECONNECT_SECONDS, ROOM_MAX_CLIENTS } from "../constants.js";
+import { GUEST_ID_PREFIX, LEADERBOARD_EVERY_MS, NAME_MAX, OFFLINE_MAX_S, OFFLINE_MIN_S, PFP_MAX_LEN, RECONNECT_SECONDS, ROOM_MAX_CLIENTS } from "../constants.js";
 import { getPlayers, type PlayerDoc } from "../db.js";
 import { sanitizeProgress } from "../sanitize.js";
 import { claimDaily, dailyFields, dailyView, readDaily, rollDaily, skipDaily, type DailyState } from "../daily.js";
+import { offlineOwed } from "../offline.js";
 import { applyAvatar, applyEmote, applyLoadout, applyPose } from "../presence.js";
 import { trustClientIds, verifyAdReward, verifyToken } from "../bloxity.js";
 import { flushReports, joinPlayer, leavePlayer, notePlayer } from "../reporting.js";
@@ -48,6 +49,8 @@ export class WorldRoom extends Room<{ state: WorldState }> {
   private checks = new Map<string, number>();
   // sessionId -> Boxity guest ids this browser played as before signing in (verified).
   private carried = new Map<string, string[]>();
+  // sessionId -> offline seconds offered on join and not claimed yet (offline.ts).
+  private offline = new Map<string, number>();
   private knobsSent = "";
 
   messages = {
@@ -64,14 +67,15 @@ export class WorldRoom extends Room<{ state: WorldState }> {
       if (!players) return; // Mongo unset/unreachable -- degrade silently
       // The personal best and the worlds opened only ever go up ($max), so a stale or replayed
       // save can't lower them.
-      const { bestDistance, worldsUnlocked, ...rest } = patch;
+      // lastSeen is the server's own clock (offline rewards), never the client's.
+      const { bestDistance, worldsUnlocked, lastSeen: _clientClock, ...rest } = patch;
       const max = { ...(bestDistance !== undefined && { bestDistance }), ...(worldsUnlocked !== undefined && { worldsUnlocked }) };
       try {
         await players.updateOne(
           { _id: userId },
           {
             // Display name comes from this connection's own PlayerState, not `msg`.
-            $set: { ...rest, username: p.username || "Player", updatedAt: new Date() },
+            $set: { ...rest, username: p.username || "Player", lastSeen: Date.now(), updatedAt: new Date() },
             ...(Object.keys(max).length > 0 && { $max: max }),
             $setOnInsert: { version: 1 },
           },
@@ -116,6 +120,20 @@ export class WorldRoom extends Room<{ state: WorldState }> {
         return client.send("dailySkipResult", { ok: false, days: [], reason: "save", ...dailyView(s) });
       }
       client.send("dailySkipResult", { ok: true, days, ...dailyView(s) });
+    },
+    // Offline rewards: the time away offered on join (`offline`). Answers `offlineResult`
+    // { ok, seconds, reason?: "loading" | "none" | "save" } (ok only once stored as claimed);
+    // the client grants the reward only on ok, so it can never be claimed twice.
+    claimOffline: async (client: Client) => {
+      if (!this.loaded.has(client.sessionId)) return client.send("offlineResult", { ok: false, seconds: 0, reason: "loading" });
+      const seconds = this.offline.get(client.sessionId) ?? 0;
+      if (!seconds) return client.send("offlineResult", { ok: false, seconds: 0, reason: "none" });
+      this.offline.delete(client.sessionId);
+      if (!(await this.saveOffline(client.sessionId, 0))) {
+        this.offline.set(client.sessionId, seconds);
+        return client.send("offlineResult", { ok: false, seconds: 0, reason: "save" });
+      }
+      client.send("offlineResult", { ok: true, seconds });
     },
     // Presence (presence.ts): the sender's pose ~10x/s, its equipped gear and its Bloxity look,
     // relayed through the roster so everyone draws them in the world (client src/remotePlayers.js).
@@ -291,6 +309,21 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     this.identified.delete(sessionId);
     this.loaded.delete(sessionId);
     this.dailies.delete(sessionId);
+    this.offline.delete(sessionId);
+  }
+
+  // Stores what is still owed for time away and stamps lastSeen (server clock). True when stored.
+  private async saveOffline(sessionId: string, pending: number): Promise<boolean> {
+    const userId = this.userIds.get(sessionId);
+    const players = getPlayers();
+    if (!userId || !players) return false;
+    try {
+      await players.updateOne({ _id: userId }, { $set: { offlinePending: pending, lastSeen: Date.now() } });
+      return true;
+    } catch (err) {
+      console.warn("[WorldRoom] saveOffline failed", err);
+      return false;
+    }
   }
 
   // Stores a session's Daily Reward state. True when stored, or when there is nowhere to store it
@@ -382,6 +415,19 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     this.dailies.set(client.sessionId, daily);
     if (rollDaily(daily)) await this.saveDaily(client.sessionId, daily);
     if (this.dailies.get(client.sessionId) === daily) client.send("daily", dailyView(daily));
+
+    // Offline rewards: the time away since lastSeen (server clock) becomes pending in the doc
+    // straight away (and lastSeen moves to now), so a reload or a second tab can't count it again.
+    if (doc && userId && players) {
+      const owed = offlineOwed(doc, now);
+      this.offline.delete(client.sessionId);
+      if (await this.saveOffline(client.sessionId, owed)) {
+        if (owed >= OFFLINE_MIN_S && (this.userIds.get(client.sessionId) ?? "") === userId) {
+          this.offline.set(client.sessionId, owed);
+          client.send("offline", { seconds: owed, maxSeconds: OFFLINE_MAX_S, serverTime: Date.now() });
+        }
+      }
+    }
     void this.sendLeaderboard(client);
   }
 }
