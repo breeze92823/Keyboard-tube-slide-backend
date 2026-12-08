@@ -5,7 +5,7 @@ import type appConfig from "../src/app.config.js";
 import { WorldState } from "../src/rooms/schema/WorldState.js";
 import { __setPlayersForTest } from "../src/db.js";
 import { DAILY_DAYS } from "../src/constants.js";
-import { claimDaily, readDaily, rollDaily, utcDay } from "../src/daily.js";
+import { claimDaily, readDaily, rollDaily, skipDaily, utcDay } from "../src/daily.js";
 import { fakePlayers, sleep } from "./fakePlayers.js";
 import { testServer } from "./server.js";
 
@@ -33,6 +33,15 @@ describe("daily reward rules", () => {
     assert.ok(claimDaily(s, 1));
     assert.ok(!rollDaily(s, 6), "a clock going back unlocks nothing");
     assert.strictEqual(readDaily({ dailyDay: 99 }).day, DAILY_DAYS);
+  });
+
+  it("claims every remaining day at once on a skip", () => {
+    const s = readDaily({ dailyDay: 2, dailyLast: 7, dailyClaimed: [0] });
+    assert.deepStrictEqual(skipDaily(s), [1, 2, 3, 4, 5, 6]);
+    assert.deepStrictEqual(s, { day: DAILY_DAYS, last: 7, claimed: [0, 1, 2, 3, 4, 5, 6] });
+    assert.deepStrictEqual(skipDaily(s), [], "nothing left");
+    assert.ok(rollDaily(s, 8), "next day starts a new cycle");
+    assert.strictEqual(s.day, 1);
   });
 });
 
@@ -70,10 +79,30 @@ describe("daily reward room", () => {
     assert.deepStrictEqual((fake.docs.get("d1") as any).dailyClaimed, [0, 1]);
 
     // saveProgress can't touch the server-owned fields.
-    c.send("saveProgress", { trophies: 1, dailyDay: 7, dailyClaimed: [] });
+    c.send("saveProgress", { wins: 1, dailyDay: 7, dailyClaimed: [] });
     await sleep(150);
     assert.strictEqual((fake.docs.get("d1") as any).dailyDay, 2);
     assert.deepStrictEqual((fake.docs.get("d1") as any).dailyClaimed, [0, 1]);
+  });
+
+  it("stores a Claim All skip", async () => {
+    const today = utcDay();
+    const fake = fakePlayers([{ _id: "d2", dailyDay: 1, dailyLast: today, dailyClaimed: [0], version: 1, updatedAt: new Date() }]);
+    __setPlayersForTest(fake);
+    const room = await colyseus.createRoom<WorldState>("world", {});
+    const c = await colyseus.connectTo(room, { userId: "d2" });
+    const results: any[] = [];
+    c.onMessage("progress", () => {});
+    c.onMessage("daily", () => {});
+    c.onMessage("dailySkipResult", (m: any) => results.push(m));
+    fake.release();
+    await sleep(150);
+    c.send("dailySkip", {});
+    await sleep(150);
+    c.send("dailySkip", {});
+    await sleep(150);
+    assert.deepStrictEqual(results.map((r) => [r.ok, r.days]), [[true, [1, 2, 3, 4, 5, 6]], [false, []]]);
+    assert.deepStrictEqual((fake.docs.get("d2") as any).dailyClaimed, [0, 1, 2, 3, 4, 5, 6]);
   });
 
   it("gives a guest a session-only calendar", async () => {
