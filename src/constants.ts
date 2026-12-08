@@ -8,9 +8,11 @@ export const PFP_MAX_LEN = 512;
 // Presence (presence.ts): the Bloxity avatar JSON relayed for the others to draw, the most pets
 // drawn per player, the pose bounds (metres from the origin, m/s) and the pose modes (on foot,
 // training, riding).
-export const AVATAR_MAX_LEN = 3000;
+export const AVATAR_MAX_LEN = 4000;
+// "<emote catalogue id>#<play counter>".
+export const EMOTE_PATTERN = /^[A-Za-z0-9_-]{1,40}#\d{1,9}$/;
 export const PRESENCE_PETS_MAX = 8;
-export const POSE_BOUNDS = { pos: 10_000, speed: 2000 };
+export const POSE_BOUNDS = { pos: 10_000, speed: 2000, lane: 50, lift: 100 };
 export const POSE_MODES = 3;
 
 // Colyseus drops the whole connection for a WebSocket message above this (default 4 KB).

@@ -45,6 +45,7 @@ export interface PlayerDoc {
   dailyDay?: number; // days unlocked this cycle
   dailyLast?: number; // UTC day index of the last unlock
   dailyClaimed?: number[]; // claimed day indexes this cycle
+  carriedTo?: string; // a guest save already copied into this account (never copied twice)
   version: number;
   updatedAt: Date;
 }
