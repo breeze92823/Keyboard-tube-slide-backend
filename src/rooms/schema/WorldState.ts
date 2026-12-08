@@ -17,6 +17,7 @@ export const PlayerState = schema(
     run: t.float64().default(0), // riding: metres down the slide...
     lane: t.float32().default(0), // ...across it (arc length from the centre, up the walls)...
     lift: t.float32().default(0), // ...and above its surface (jumps)
+    world: t.uint8().default(0), // ...of which world's slide (0 = World 1)
     tube: t.string().default(""), // equipped catalog ids (client config.js), "" = the default
     trail: t.string().default(""),
     pets: t.string().default(""), // equipped pet kinds, comma separated

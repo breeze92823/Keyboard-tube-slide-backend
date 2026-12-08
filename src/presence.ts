@@ -1,4 +1,4 @@
-import { AVATAR_MAX_LEN, EMOTE_PATTERN, ID_PATTERN, POSE_BOUNDS, POSE_MODES, PRESENCE_PETS_MAX } from "./constants.js";
+import { AVATAR_MAX_LEN, EMOTE_PATTERN, ID_PATTERN, POSE_BOUNDS, POSE_MODES, PRESENCE_PETS_MAX, WORLDS_MAX } from "./constants.js";
 import type { PlayerState } from "./rooms/schema/WorldState.js";
 
 // Presence: what the other clients need to draw a player in the world (client src/remotePlayers.js).
@@ -11,7 +11,8 @@ const isId = (v: unknown): v is string => typeof v === "string" && ID_PATTERN.te
 
 // `pose` { x, y, z, yaw, speed, mode }: feet position in world metres (the hub and the Slide Zone
 // share one space), heading (rad), speed (m/s) and what the player is doing (POSE_MODES). A rider
-// also sends { run, lane, lift }: its place on the slide, so the others draw it on the track.
+// also sends { run, lane, lift, world }: its place on the slide (and whose slide: 0 = World 1), so
+// the others draw it on the track.
 export function applyPose(p: PlayerState, msg: unknown): void {
   if (!msg || typeof msg !== "object") return;
   const m = msg as Record<string, unknown>;
@@ -24,6 +25,7 @@ export function applyPose(p: PlayerState, msg: unknown): void {
   if (finite(m.run)) p.run = clamp(m.run, 0, b.pos);
   if (finite(m.lane)) p.lane = clamp(m.lane, -b.lane, b.lane);
   if (finite(m.lift)) p.lift = clamp(m.lift, 0, b.lift);
+  if (Number.isInteger(m.world) && (m.world as number) >= 0 && (m.world as number) < WORLDS_MAX) p.world = m.world as number;
   if (Number.isInteger(m.mode) && (m.mode as number) >= 0 && (m.mode as number) < POSE_MODES) p.mode = m.mode as number;
 }
 

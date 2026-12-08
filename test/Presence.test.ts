@@ -53,6 +53,11 @@ describe("presence", () => {
     a.send("pose", { mode: 2, run: 1234.5, lane: -999, lift: 3 });
     await sleep(100);
     assert.deepStrictEqual([p.mode, p.run, p.lane, p.lift], [2, 1234.5, -POSE_BOUNDS.lane, 3], "a rider's place on the slide");
+    a.send("pose", { world: 2 });
+    a.send("pose", { world: 99 });
+    a.send("pose", { world: 1.5 });
+    await sleep(100);
+    assert.strictEqual(p.world, 2, "which world's slide; out-of-range worlds are ignored");
 
     // b's synced copy of the roster sees a's presence.
     const seen = (b.state as any).players.get(a.sessionId);
