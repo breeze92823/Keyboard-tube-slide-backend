@@ -6,6 +6,8 @@ on:
   pull_request:
     branches: [dev, main]
   workflow_dispatch:
+    inputs:
+      target: { type: choice, options: [staging, prod], default: staging }
 
 env:
   REGISTRY: ghcr.io
@@ -29,11 +31,30 @@ jobs:
       - run: npm run build
       - run: npm test
 
+  # prod always; staging too once the secret LEGION_DEPLOY_TOKEN_STAGE exists (token from
+  # hosting.stage.bloxity.io). A manual run deploys only the chosen target.
+  targets:
+    runs-on: ubuntu-latest
+    outputs:
+      list: ${{ steps.t.outputs.list }}
+    steps:
+      - id: t
+        env:
+          HAS_STAGE_TOKEN: ${{ secrets.LEGION_DEPLOY_TOKEN_STAGE != '' }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then echo 'list=["${{ inputs.target }}"]' >> "$GITHUB_OUTPUT"
+          elif [ "$HAS_STAGE_TOKEN" = "true" ]; then echo 'list=["prod","staging"]' >> "$GITHUB_OUTPUT"
+          else echo 'list=["prod"]' >> "$GITHUB_OUTPUT"; fi
+
   deploy:
     # Pull requests only run the tests above; deploys happen on push / manual run.
     if: github.event_name != 'pull_request'
-    needs: test
+    needs: [test, targets]
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false # staging can never take prod down with it
+      matrix:
+        target: ${{ fromJSON(needs.targets.outputs.list) }}
     permissions:
       contents: read
       packages: write
@@ -56,11 +77,11 @@ jobs:
             exit 1
           fi
           if [ -z "${LEGION_DEPLOY_TOKEN}" ]; then
-            echo "::error::Repo secret LEGION_DEPLOY_TOKEN is not set (Settings > Secrets and variables > Actions > Secrets)."
+            echo "::error::The deploy token for this target is not set (LEGION_DEPLOY_TOKEN / LEGION_DEPLOY_TOKEN_STAGE) (Settings > Secrets and variables > Actions > Secrets)."
             exit 1
           fi
         env:
-          LEGION_DEPLOY_TOKEN: ${{ secrets.LEGION_DEPLOY_TOKEN }}
+          LEGION_DEPLOY_TOKEN: ${{ matrix.target == 'staging' && secrets.LEGION_DEPLOY_TOKEN_STAGE || matrix.target == 'prod' && secrets.LEGION_DEPLOY_TOKEN || '' }}
 
       - name: Normalize image name to lowercase
         run: |
@@ -79,7 +100,7 @@ jobs:
         with:
           context: .
           push: true
-          tags: ${{ env.REGISTRY }}/${{ env.OWNER }}/${{ env.GAME_ID }}-server:${{ steps.channel.outputs.channel }}-${{ github.sha }}
+          tags: ${{ env.REGISTRY }}/${{ env.OWNER }}/${{ env.GAME_ID }}-server:${{ matrix.target == 'staging' && 'stage-' || '' }}${{ steps.channel.outputs.channel }}-${{ github.sha }}
 
       # roomSize = players per room (WorldRoom's maxClients, ROOM_MAX_CLIENTS in src/constants.ts);
       # the Bloxity matchmaker picks the pod capacity itself, so no seatCap is sent.
@@ -90,10 +111,12 @@ jobs:
             echo "::error::Could not read ROOM_MAX_CLIENTS from src/constants.ts."
             exit 1
           fi
-          curl -sSf -X POST "https://legion.bloxity.io/v1/apps/${GAME_ID}/deploy" \
+          curl -sSf -X POST "${LEGION_URL}/v1/apps/${GAME_ID}/deploy" \
             -H "Authorization: Bearer ${LEGION_DEPLOY_TOKEN}" \
             -H 'Content-Type: application/json' \
-            -d "{\"channel\":\"${CHANNEL}\",\"image\":\"${REGISTRY}/${OWNER}/${GAME_ID}-server:${CHANNEL}-${{ github.sha }}\",\"version\":\"${{ github.sha }}\",\"roomSize\":${ROOM_SIZE}}"
+            -d "{\"channel\":\"${CHANNEL}\",\"image\":\"${REGISTRY}/${OWNER}/${GAME_ID}-server:${IMAGE_PREFIX}${CHANNEL}-${{ github.sha }}\",\"version\":\"${{ github.sha }}\",\"roomSize\":${ROOM_SIZE}}"
         env:
-          LEGION_DEPLOY_TOKEN: ${{ secrets.LEGION_DEPLOY_TOKEN }}
+          LEGION_DEPLOY_TOKEN: ${{ matrix.target == 'staging' && secrets.LEGION_DEPLOY_TOKEN_STAGE || matrix.target == 'prod' && secrets.LEGION_DEPLOY_TOKEN || '' }}
           CHANNEL: ${{ steps.channel.outputs.channel }}
+          IMAGE_PREFIX: ${{ matrix.target == 'staging' && 'stage-' || '' }}
+          LEGION_URL: ${{ matrix.target == 'staging' && 'https://legion.stage.bloxity.io' || 'https://legion.bloxity.io' }}

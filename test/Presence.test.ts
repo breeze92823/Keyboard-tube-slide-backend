@@ -50,6 +50,10 @@ describe("presence", () => {
     assert.strictEqual(p.pets.split(",").length, PRESENCE_PETS_MAX);
     assert.strictEqual(p.avatar, "", "an oversized look is ignored");
 
+    a.send("pose", { mode: 2, run: 1234.5, lane: -999, lift: 3 });
+    await sleep(100);
+    assert.deepStrictEqual([p.mode, p.run, p.lane, p.lift], [2, 1234.5, -POSE_BOUNDS.lane, 3], "a rider's place on the slide");
+
     // b's synced copy of the roster sees a's presence.
     const seen = (b.state as any).players.get(a.sessionId);
     assert.strictEqual(seen.trail, "galaxy");
