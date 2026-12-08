@@ -1,7 +1,7 @@
 import { DAILY_DAYS } from "./constants.js";
 import type { PlayerDoc } from "./db.js";
 
-// Daily Reward (client src/daily.js): a 7-day calendar on the SERVER's clock (UTC days), so a
+// Daily Reward (client src/windows.js daily, DAILY in config.js): a 7-day calendar on the SERVER's clock (UTC days), so a
 // changed device clock can't unlock anything. Each new UTC day the player joins (or is online
 // through midnight) unlocks one more day, up to DAILY_DAYS; unlocked days stay claimable until
 // claimed (days need not be consecutive). Once all are claimed, the next new day starts a fresh
@@ -43,6 +43,16 @@ export function claimDaily(s: DailyState, i: unknown): boolean {
   s.claimed.push(i as number);
   s.claimed.sort((a, b) => a - b);
   return true;
+}
+
+// "Claim All" (the client paid Wins for it): every day of this cycle unlocks at once and every
+// unclaimed one is claimed. Returns the newly claimed day indexes ([] = nothing left).
+export function skipDaily(s: DailyState): number[] {
+  const got: number[] = [];
+  for (let i = 0; i < DAILY_DAYS; i++) if (!s.claimed.includes(i)) got.push(i);
+  s.day = DAILY_DAYS;
+  s.claimed = [...s.claimed, ...got].sort((a, b) => a - b);
+  return got;
 }
 
 // What the client is sent: the state plus when the next UTC day starts (server clock).

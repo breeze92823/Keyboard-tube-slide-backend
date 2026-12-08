@@ -6,39 +6,41 @@ import { LEADERBOARD_STATS } from "./constants.js";
 // scoped credentials. A local `npm start` normally has no Mongo reachable, so a missing or
 // unreachable URI must degrade to "no persistence" rather than crash the room.
 
-// The persisted client state (what `saveProgress` carries, see sanitize.ts). The client keeps
-// nothing in the browser: this document is the player's only save.
+// The persisted client state (what `saveProgress` carries, see sanitize.ts; client src/state.js
+// snapshot()). Signed-in players' progress lives only here.
 export interface PlayerDoc {
   _id: string; // Bloxity user id -- see WorldRoom.ts (guests are never saved)
   username?: string; // display name as of the last save
-  trophies?: number; // Wins (the HUD's trophy counter, the shop currency)
-  gems?: number;
-  energy?: number; // lightning (rebirth.js), the race speed
+  wins?: number; // the shop currency (trophy counter)
+  slide?: number; // the Slide stat (decides run distance)
+  totalWins?: number; // Wins ever earned (leaderboard)
   rebirths?: number;
-  autoRebirth?: boolean;
-  bestDistance?: number; // personal best race, studs (only ever goes up)
-  playtime?: number; // s with the game visible
-  boats?: string[]; // owned boat ids (client BOATS.list)
-  boat?: string; // the equipped boat (an owned one)
-  engines?: string[]; // owned engine ids (client engine.js ENGINES)
-  engine?: string; // the equipped engine, "" = none
-  partners?: string[]; // owned partner ids (client PARTNER.partners)
-  partner?: string; // the equipped partner, "" = none
-  trails?: string[]; // owned trail ids (client TRAILS.list)
-  trail?: string; // the equipped trail, "" = none
-  pets?: SavedPet[]; // owned pets (client pets.js), at most PETS_MAX
-  petSlots?: number; // pets equipped at once
-  petStorage?: number; // pets owned at most
-  eggsSeen?: string[]; // pet kinds ever hatched (client eggs.js: the NEW! tag)
-  world?: string; // the world the player was in (client worlds.js WORLDS), "" = the start world
-  worldsUnlocked?: string[]; // worlds whose portal requirement was met once (they stay open)
-  giftTime?: number; // Online Gifts clock, s online this round
-  giftsClaimed?: number[]; // GIFTS.list indexes claimed this round
-  potions?: Record<string, number>; // potion id -> count (gifts.js)
+  level?: number; // reset by a rebirth
+  xp?: number;
+  passXp?: number; // Winter Pass xp
+  passClaimed?: number[]; // claimed pass tiers (1-based)
+  tube?: string; // the equipped tube (an owned one; shop or crate tube)
+  tubesOwned?: string[]; // client TUBES + CRATE_TUBES ids
+  slidesOwned?: string[]; // bought training slides (client SLIDES with a price)
+  trail?: string; // the equipped trail (an owned one), "none" = none
+  trailsOwned?: string[];
+  passes?: Record<string, boolean>; // bought shop passes (client SHOP.passes ids)
+  discovered?: Record<string, boolean>; // pet kinds ever owned
+  pets?: SavedPet[];
+  nextUid?: number; // the client's next pet uid
+  petSlotsBought?: number; // extra equip slots bought with the "+" button
+  bonusSlots?: number; // extra equip slots from rewards (Daily day 3)
+  galaxySold?: number; // limited Galaxy Tube bought (0/1)
+  bestSold?: number; // limited best pet bought
+  giftTime?: number; // Playtime Rewards clock, s played this round
+  giftsClaimed?: number[]; // GIFTS indexes claimed this round
+  rewardAt?: number; // playtime s when the Reward chest is next ready
+  playtime?: number; // s played, all sessions
+  bestDistance?: number; // personal best run, m (only ever goes up)
+  runs?: number;
+  autoslide?: boolean;
+  settings?: Partial<Record<string, boolean>>; // client settings switches (SETTING_KEYS)
   lastSeen?: number; // epoch ms of the last activity
-  // Spin wheel (spin.ts): written only by the server's `spin` handler, never by saveProgress.
-  spins?: number; // spins ready to use
-  spinAt?: number; // epoch ms the next free spin arrives
   // Daily Reward (daily.ts): written by the server only, never by saveProgress.
   dailyDay?: number; // days unlocked this cycle
   dailyLast?: number; // UTC day index of the last unlock
@@ -47,12 +49,11 @@ export interface PlayerDoc {
   updatedAt: Date;
 }
 
-// One owned pet: its kind (client PETS.kinds key) and craft tier (index into PETS.tiers).
+// One owned pet: the client's uid, its kind (client PETS key) and whether it is equipped.
 export interface SavedPet {
-  kind: string;
-  tier: number;
-  equipped: boolean;
-  locked: boolean;
+  uid: number;
+  id: string;
+  eq: boolean;
 }
 
 let client: MongoClient | null = null;
