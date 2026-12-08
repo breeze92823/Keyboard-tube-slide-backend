@@ -1,6 +1,6 @@
 import {
   CURRENCY_MAX, REBIRTHS_MAX, LEVEL_MAX, DISTANCE_MAX, PLAY_SECONDS_MAX, COUNT_MAX, OWNED_MAX, PETS_MAX,
-  PET_SLOTS_MAX, GIFTS_MAX, PASS_TIERS_MAX, SETTING_KEYS, ID_PATTERN,
+  PET_SLOTS_MAX, GIFTS_MAX, PASS_TIERS_MAX, SETTING_KEYS, ID_PATTERN, WORLDS_MAX, SECTIONS_MAX,
 } from "./constants.js";
 import type { PlayerDoc, SavedPet } from "./db.js";
 
@@ -101,6 +101,12 @@ export function sanitizeProgress(raw: unknown): Partial<PlayerDoc> | null {
   num(raw, o, "runs", COUNT_MAX, true);
   if (finite(raw.lastSeen)) out.lastSeen = clampInt(raw.lastSeen, Date.now() + 10 * 60 * 1000);
   if (typeof raw.autoslide === "boolean") out.autoslide = raw.autoslide;
+  // Worlds: how many are open (1..WORLDS_MAX), per-world bests and sections reached. The intro
+  // flag only ever turns on (a stale save can't replay the cutscene).
+  num(raw, o, "worldsUnlocked", WORLDS_MAX, true, 1);
+  if (Array.isArray(raw.worldBest)) out.worldBest = raw.worldBest.slice(0, WORLDS_MAX).map((v) => (finite(v) ? clampNum(v, DISTANCE_MAX) : 0));
+  if (Array.isArray(raw.reached)) out.reached = raw.reached.slice(0, WORLDS_MAX).map((v) => (finite(v) ? clampInt(v, SECTIONS_MAX) : 0));
+  if (raw.introSeen === true) out.introSeen = true;
 
   ownedPair(raw, out, "tubesOwned", "tube");
   ownedPair(raw, out, "trailsOwned", "trail");

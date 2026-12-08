@@ -14,6 +14,11 @@ export const EMOTE_PATTERN = /^[A-Za-z0-9_-]{1,40}#\d{1,9}$/;
 export const PRESENCE_PETS_MAX = 8;
 export const POSE_BOUNDS = { pos: 10_000, speed: 2000, lane: 50, lift: 100 };
 export const POSE_MODES = 3;
+// Worlds (client config.js WORLDS): a rider's pose says whose slide it is on (0-based), and the
+// save keeps how many are open, the best run in each after the first, and the furthest section
+// reached in each (client state.js worldsUnlocked / worldBest / reached).
+export const WORLDS_MAX = 8;
+export const SECTIONS_MAX = 64;
 
 // Colyseus drops the whole connection for a WebSocket message above this (default 4 KB).
 export const MAX_PAYLOAD_BYTES = 128 * 1024;

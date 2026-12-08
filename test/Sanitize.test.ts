@@ -1,6 +1,6 @@
 import assert from "assert";
 
-import { CURRENCY_MAX } from "../src/constants.js";
+import { CURRENCY_MAX, DISTANCE_MAX, SECTIONS_MAX, WORLDS_MAX } from "../src/constants.js";
 import { sanitizeProgress } from "../src/sanitize.js";
 
 describe("sanitizeProgress", () => {
@@ -55,5 +55,16 @@ describe("sanitizeProgress", () => {
     assert.deepStrictEqual(out.giftsClaimed, [0, 3]);
     assert.deepStrictEqual(out.passClaimed, [1, 2]);
     assert.deepStrictEqual(out.settings, { music: false, fovShake: true });
+  });
+
+  it("bounds the worlds progress and only ever sets the intro flag", () => {
+    const out = sanitizeProgress({ worldsUnlocked: 99, worldBest: [120.5, -3, "x", 1e30], reached: [3.7, -1, 999], introSeen: true })!;
+    assert.strictEqual(out.worldsUnlocked, WORLDS_MAX);
+    assert.deepStrictEqual(out.worldBest, [120.5, 0, 0, DISTANCE_MAX]);
+    assert.deepStrictEqual(out.reached, [3, 0, SECTIONS_MAX]);
+    assert.strictEqual(out.introSeen, true);
+    assert.strictEqual(sanitizeProgress({ worldsUnlocked: 0, introSeen: false })!.worldsUnlocked, 1);
+    assert.ok(!("introSeen" in sanitizeProgress({ introSeen: false })!), "a stale save can't replay the intro");
+    assert.strictEqual(sanitizeProgress({ worldBest: Array(20).fill(1) })!.worldBest!.length, WORLDS_MAX);
   });
 });

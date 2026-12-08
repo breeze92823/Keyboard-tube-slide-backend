@@ -36,7 +36,11 @@ export interface PlayerDoc {
   giftsClaimed?: number[]; // GIFTS indexes claimed this round
   rewardAt?: number; // playtime s when the Reward chest is next ready
   playtime?: number; // s played, all sessions
-  bestDistance?: number; // personal best run, m (only ever goes up)
+  bestDistance?: number; // personal best run in World 1, m (only ever goes up)
+  worldBest?: number[]; // best runs in Worlds 2.., m
+  worldsUnlocked?: number; // worlds opened through the end portals (1 = just World 1; only goes up)
+  reached?: number[]; // furthest section index entered per world (first-reach rewards)
+  introSeen?: boolean; // the first-join cutscene has played (only ever becomes true)
   runs?: number;
   autoslide?: boolean;
   settings?: Partial<Record<string, boolean>>; // client settings switches (SETTING_KEYS)

@@ -62,15 +62,17 @@ export class WorldRoom extends Room<{ state: WorldState }> {
       const players = getPlayers();
       notePlayer(userId, { ...patch });
       if (!players) return; // Mongo unset/unreachable -- degrade silently
-      // The personal best only ever goes up ($max), so a stale or replayed save can't lower it.
-      const { bestDistance, ...rest } = patch;
+      // The personal best and the worlds opened only ever go up ($max), so a stale or replayed
+      // save can't lower them.
+      const { bestDistance, worldsUnlocked, ...rest } = patch;
+      const max = { ...(bestDistance !== undefined && { bestDistance }), ...(worldsUnlocked !== undefined && { worldsUnlocked }) };
       try {
         await players.updateOne(
           { _id: userId },
           {
             // Display name comes from this connection's own PlayerState, not `msg`.
             $set: { ...rest, username: p.username || "Player", updatedAt: new Date() },
-            ...(bestDistance !== undefined && { $max: { bestDistance } }),
+            ...(Object.keys(max).length > 0 && { $max: max }),
             $setOnInsert: { version: 1 },
           },
           { upsert: true },
